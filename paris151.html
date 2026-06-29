@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PARIS 151</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#3A1F2A; display:flex; flex-direction:column; align-items:center; justify-content:center; height:100vh; overflow:hidden; }
+  canvas { image-rendering:pixelated; border:4px solid #6A1A3A; }
+</style>
+</head>
+<body>
+<canvas id="g" width="540" height="300"></canvas>
+<script>
+const cv = document.getElementById('g');
+const cx = cv.getContext('2d');
+cx.imageSmoothingEnabled = false;
+const W = cv.width, H = cv.height;
+const P = 3;
+const sn = v => Math.round(v / P) * P;
+
+// ── PALETA WES ANDERSON ─────────────────────────────────
+const PAL = {
+  olive:'#8B8A3A', maroon:'#3A1F2A', mauve:'#8A5E6A', pink:'#E8C4C0',
+  brown:'#8B5030', blue:'#7A9EC0', cream:'#E8E0A0', tan:'#9B7840',
+  blush:'#F0C8B8', hotpink:'#E04080', burgundy:'#6A1A3A', beige:'#C8B898',
+  periwinkle:'#8898D0', crimson:'#A01838', sage:'#98A868', lavender:'#B898C0',
+  black:'#111111', white:'#F8F4EC'
+};
+
+// ── HELPERS ─────────────────────────────────────────────
+function oR(x,y,w,h,col,os=P){ cx.fillStyle=PAL.black; cx.fillRect(sn(x)-os,sn(y)-os,sn(w)+os*2,sn(h)+os*2); cx.fillStyle=col; cx.fillRect(sn(x),sn(y),sn(w),sn(h)); }
+function oC(x,y,r,col,os=P){ cx.fillStyle=PAL.black; cx.beginPath(); cx.arc(sn(x),sn(y),sn(r)+os,0,Math.PI*2); cx.fill(); cx.fillStyle=col; cx.beginPath(); cx.arc(sn(x),sn(y),sn(r),0,Math.PI*2); cx.fill(); }
+function fR(x,y,w,h,col){ cx.fillStyle=col; cx.fillRect(sn(x),sn(y),sn(w),sn(h)); }
+function fC(x,y,r,col){ cx.fillStyle=col; cx.beginPath(); cx.arc(sn(x),sn(y),sn(r),0,Math.PI*2); cx.fill(); }
+function txt(t,x,y,size,col,align='center'){
+  cx.fillStyle=col; cx.font=`bold ${size}px 'Comic Sans MS',cursive`;
+  cx.textAlign=align; cx.fillText(t,x,y); cx.textAlign='left';
+}
+function txtStroke(t,x,y,size,col,sc){
+  cx.font=`bold ${size}px 'Comic Sans MS',cursive`;
+  cx.textAlign='center'; cx.strokeStyle=sc; cx.lineWidth=4;
+  cx.strokeText(t,x,y); cx.fillStyle=col; cx.fillText(t,x,y); cx.textAlign='left';
+}
+
+// ── GAME STATE ──────────────────────────────────────────
+const FLAPV  = -8.5;
+const GRAV   = 0.38;
+const BEE_X  = 110;
+let state='select', char=null;
+let score=0, hi={cande:0,tonchi:0};
+let frame=0, speed=2.6;
+let obs=[], cols=[], parts=[], bgStars=[];
+const bee = { y:H/2, vy:0, wing:0, wdir:1 };
+
+// ── INPUT ────────────────────────────────────────────────
+document.addEventListener('keydown', e=>{
+  if([' ','ArrowUp','w','W'].includes(e.key)){
+    if(state==='playing') flap();
+    else if(state==='dead') restart();
+    else if(state==='tutorial') startPlay();
+  }
+  if(state==='dead' && e.key==='Enter') restart();
+});
+cv.addEventListener('click', e=>{
+  if(state==='select'){ const r=cv.getBoundingClientRect(); pick((e.clientX-r.left)*(W/r.width)); }
+  else if(state==='tutorial') startPlay();
+  else if(state==='playing') flap();
+  else if(state==='dead') restart();
+});
+cv.addEventListener('touchstart',e=>{ e.preventDefault(); cv.dispatchEvent(new MouseEvent('click',{clientX:e.touches[0].clientX,clientY:e.touches[0].clientY})); },{passive:false});
+
+function flap(){ bee.vy=FLAPV; }
+function pick(x){ char=x<W/2?'cande':'tonchi'; state='tutorial'; resetGame(); }
+function restart(){ state='tutorial'; resetGame(); }
+function resetGame(){
+  score=0; speed=2.6; frame=0;
+  bee.y=H/2; bee.vy=0; bee.wing=0;
+  obs=[]; cols=[]; parts=[];
+  bgStars=[]; for(let i=0;i<30;i++) bgStars.push({x:Math.random()*W,y:Math.random()*H,s:1+Math.random()*2,sp:0.1+Math.random()*0.3});
+}
+function startPlay(){ state='playing'; }
+
+// ── UPDATE ───────────────────────────────────────────────
+function update(){
+  frame++;
+  if(state!=='playing') return;
+  if(frame%400===0) speed=Math.min(speed+0.25,6);
+
+  bee.vy+=GRAV; bee.y+=bee.vy;
+  bee.y=Math.max(20,Math.min(H-20,bee.y));
+  bee.wing+=0.22*bee.wdir;
+  if(Math.abs(bee.wing)>1) bee.wdir*=-1;
+
+  bgStars.forEach(s=>{ s.x-=s.sp; if(s.x<0) s.x=W; });
+
+  const si=Math.max(70,140-frame*0.05);
+  if(frame%Math.floor(si)===0) spawnObs();
+  if(frame%95===0) spawnCol();
+
+  obs.forEach(o=>o.x-=speed);
+  obs=obs.filter(o=>o.x>-80);
+  cols.forEach(c=>c.x-=speed*0.85);
+  cols=cols.filter(c=>c.x>-30&&!c.done);
+
+  // Colisión bee
+  const bx=BEE_X, by=bee.y;
+  for(const o of obs){
+    let hit=false;
+    if(o.type==='pipe'){
+      if(bx+20>o.x-o.w/2 && bx-20<o.x+o.w/2){
+        if(by-18 < o.gapTop || by+18 > o.gapTop+o.gapH) hit=true;
+      }
+    } else {
+      const dx=bx-o.x, dy=by-o.y, d=Math.sqrt(dx*dx+dy*dy);
+      if(d<20+o.r) hit=true;
+    }
+    if(hit){ die(); return; }
+  }
+  if(bee.y<=18||bee.y>=H-18){ die(); return; }
+
+  for(const c of cols){
+    if(!c.done&&Math.abs(c.x-bx)<22&&Math.abs(c.y-by)<22){
+      c.done=true; score+=10;
+      for(let i=0;i<10;i++) parts.push({x:c.x,y:c.y,vx:(Math.random()-.5)*6,vy:-Math.random()*5,col:[PAL.hotpink,PAL.cream,PAL.sage,PAL.blue][Math.floor(Math.random()*4)],a:1,s:4});
+    }
+  }
+  parts.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=0.12;p.a-=0.025;});
+  parts=parts.filter(p=>p.a>0);
+  if(frame%18===0) score++;
+}
+
+function die(){
+  state='dead'; hi[char]=Math.max(hi[char],score);
+  for(let i=0;i<16;i++) parts.push({x:BEE_X,y:bee.y,vx:(Math.random()-.5)*9,vy:-Math.random()*7,col:[PAL.hotpink,PAL.cream,PAL.olive,PAL.blue][Math.floor(Math.random()*4)],a:1,s:5});
+}
+
+function spawnObs(){
+  const rv=Math.random();
+  if(char==='cande'){
+    if(rv<0.45){
+      // Columna de naranjas (pipe estilo)
+      const gapH=90+Math.random()*40, gapTop=30+Math.random()*(H-gapH-60);
+      obs.push({type:'pipe',x:W+30,w:44,gapTop,gapH,style:'orange'});
+    } else if(rv<0.7){
+      // Coca-Cola volando
+      const y=40+Math.random()*(H-80);
+      obs.push({type:'cola',x:W+30,y,r:18});
+    } else {
+      // Naranjo con frutos (árbol)
+      obs.push({type:'tree',x:W+40,y:H-10,r:28,h:120});
+    }
+  } else {
+    if(rv<0.45){
+      const gapH=90+Math.random()*40, gapTop=30+Math.random()*(H-gapH-60);
+      obs.push({type:'pipe',x:W+30,w:44,gapTop,gapH,style:'poop'});
+    } else {
+      const y=40+Math.random()*(H-80);
+      obs.push({type:'poop',x:W+30,y,r:20});
+    }
+  }
+}
+function spawnCol(){
+  const y=40+Math.random()*(H-80);
+  cols.push({x:W+20,y,done:false});
+}
+
+// ── BACKGROUND ───────────────────────────────────────────
+function drawBg(){
+  if(char==='cande'){
+    // Cielo blush → pink
+    const g=cx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,PAL.blush); g.addColorStop(1,PAL.pink);
+    cx.fillStyle=g; cx.fillRect(0,0,W,H);
+    // Flores decorativas de fondo
+    bgStars.forEach(s=>{ cx.globalAlpha=0.18; fC(s.x,s.y,s.s*2.5,PAL.hotpink); cx.globalAlpha=1; });
+    // Suelo
+    fR(0,H-22,W,22,PAL.mauve); fR(0,H-28,W,6,PAL.lavender);
+    for(let i=0;i<W;i+=14){ fR(i,H-22,7,4,PAL.burgundy); }
+  } else {
+    const g=cx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,PAL.periwinkle); g.addColorStop(1,PAL.blue);
+    cx.fillStyle=g; cx.fillRect(0,0,W,H);
+    bgStars.forEach(s=>{ cx.globalAlpha=0.22; fC(s.x,s.y,s.s,PAL.white); cx.globalAlpha=1; });
+    fR(0,H-22,W,22,PAL.sage); fR(0,H-28,W,6,PAL.olive);
+    for(let i=0;i<W;i+=14){ fR(i,H-22,7,4,PAL.tan); }
+  }
+}
+
+// ── OBSTACLES ────────────────────────────────────────────
+function drawObs(o){
+  if(o.type==='pipe'){
+    const topH=o.gapTop, botY=o.gapTop+o.gapH, botH=H-botY;
+    if(o.style==='orange'){
+      // Tubos de naranjas apiladas
+      drawOrangePipe(o.x,0,topH);
+      drawOrangePipe(o.x,botY,botH);
+    } else {
+      // Tubos de caca
+      drawPoopPipe(o.x,0,topH);
+      drawPoopPipe(o.x,botY,botH);
+    }
+    // Gap indicator
+    cx.globalAlpha=0.15; fR(o.x-o.w/2,o.gapTop,o.w,o.gapH,PAL.white); cx.globalAlpha=1;
+
+  } else if(o.type==='cola'){
+    drawCola(o.x,o.y);
+  } else if(o.type==='tree'){
+    drawOrangeTree(o.x,o.y,o.r,o.h);
+  } else if(o.type==='poop'){
+    drawPoop(o.x,o.y,1.1);
+  }
+}
+
+function drawOrangePipe(cx2,y,h){
+  if(h<=0) return;
+  // Columna naranja estilo stacked
+  oR(cx2-22,y,44,h,PAL.olive);
+  fR(cx2-18,y+2,36,h-4,PAL.tan);
+  // Naranjas en los bordes del pipe
+  const edge = y+h>H/2 ? y : y+h-10;
+  oC(cx2,edge<H/2?y+h-5:y+5,22,PAL.crimson,P);
+  fC(cx2-6,edge<H/2?y+h-9:y+1,10,PAL.mauve);
+}
+
+function drawPoopPipe(cx2,y,h){
+  if(h<=0) return;
+  oR(cx2-22,y,44,h,PAL.maroon);
+  fR(cx2-18,y+2,36,h-4,PAL.burgundy);
+  // Carita al final del pipe
+  const ey = y+h>H/2 ? y+h-14 : y+14;
+  fC(cx2-7,ey,3,PAL.cream); fC(cx2+7,ey,3,PAL.cream);
+  cx.strokeStyle=PAL.cream; cx.lineWidth=2;
+  cx.beginPath(); cx.arc(sn(cx2),sn(ey+4),6,0.1,Math.PI-0.1); cx.stroke();
+}
+
+function drawCola(x,y){
+  // Lata Coca-Cola — cilindro rojo
+  const bx=sn(x),by=sn(y);
+  // Cuerpo
+  oR(bx-12,by-18,24,36,PAL.crimson);
+  fR(bx-9,by-18,18,36,PAL.mauve); // stripe
+  fR(bx-11,by-16,4,32,PAL.crimson); // left
+  // Top/bottom caps
+  oC(bx,by-18,12,PAL.beige,P); oC(bx,by+18,12,PAL.beige,P);
+  // Coca-Cola text (simplified white band)
+  oR(bx-11,by-5,22,10,PAL.white,P);
+  fR(bx-8,by-3,16,6,PAL.crimson);
+  // Tab
+  oR(bx-4,by-22,8,5,PAL.tan,P);
+}
+
+function drawOrangeTree(x,y,r,h){
+  const bx=sn(x),by=sn(y);
+  const th=sn(h);
+  // Tronco
+  oR(bx-8,by-th,18,th,PAL.brown);
+  fR(bx-5,by-th+4,6,th-8,PAL.tan);
+  // Follaje
+  oC(bx,by-th,r+6,PAL.olive);
+  fC(bx-8,by-th-8,r*0.6,PAL.sage);
+  // Naranjas
+  [[0,-10],[12,-2],[-12,-2],[6,-18],[-6,-18],[0,2]].forEach(([dx,dy])=>{
+    oC(bx+dx,by-th+dy,8,PAL.crimson,P);
+    fC(bx+dx-2,by-th+dy-2,3,PAL.blush);
+  });
+}
+
+function drawPoop(x,y,scale=1){
+  const bx=sn(x),by=sn(y);
+  const s=scale;
+  // Sombra
+  cx.globalAlpha=0.15; fC(bx+3,by+18*s,14*s,PAL.black); cx.globalAlpha=1;
+  // Blobs apilados
+  oC(bx,by+10*s,14*s,PAL.maroon);
+  oC(bx+2*s,by,11*s,PAL.maroon);
+  oC(bx,by-9*s,8*s,PAL.maroon);
+  oC(bx+1*s,by-16*s,5*s,PAL.maroon);
+  // Brillos
+  fC(bx-5*s,by+6*s,5*s,PAL.mauve);
+  fC(bx-3*s,by-3*s,4*s,PAL.mauve);
+  fC(bx-2*s,by-12*s,3*s,PAL.mauve);
+  // Ojitos
+  oC(bx-5,by+2,4,PAL.black,0); fC(bx-4,by+1,1.5,PAL.white);
+  oC(bx+5,by+2,4,PAL.black,0); fC(bx+5,by+1,1.5,PAL.white);
+  // Sonrisa
+  cx.strokeStyle=PAL.white; cx.lineWidth=2;
+  cx.beginPath(); cx.arc(sn(bx),sn(by+7),5,0.2,Math.PI-0.2); cx.stroke();
+  // Estrella
+  txt('✦',bx+18,by-18,12,PAL.cream);
+}
+
+// ── COLLECTIBLES ─────────────────────────────────────────
+function drawCol(c){
+  if(c.done) return;
+  const bob=sn(Math.sin(frame*0.1+c.x*0.02)*3);
+  const cx2=sn(c.x), cy=sn(c.y+bob);
+  if(char==='cande'){
+    drawStrawberry(cx2,cy);
+  } else {
+    drawSoccer(cx2,cy);
+  }
+}
+
+function drawStrawberry(x,y){
+  // Fresa bonita
+  oC(x,y+4,14,PAL.crimson);
+  oC(x-5,y-4,9,PAL.crimson,0);
+  oC(x+5,y-4,9,PAL.crimson,0);
+  fC(x,y+2,9,PAL.hotpink);
+  // Semillitas
+  [[-4,-2],[4,-2],[0,4],[-5,5],[5,5]].forEach(([dx,dy])=>{
+    fC(x+dx,y+dy,1.5,PAL.beige);
+  });
+  // Hojitas
+  oR(x-8,y-14,6,10,PAL.sage,P); oR(x-1,y-16,6,12,PAL.sage,P); oR(x+3,y-14,6,10,PAL.sage,P);
+}
+
+function drawSoccer(x,y){
+  oC(x,y,15,PAL.white);
+  fC(x,y,6,PAL.black);
+  [[0,-11],[10,-5],[-10,-5],[10,5],[-10,5]].forEach(([dx,dy])=>fC(x+dx*0.82,y+dy*0.82,4,PAL.black));
+  cx.strokeStyle=PAL.maroon; cx.lineWidth=2;
+  [[0,-11],[10,-5],[-10,-5],[10,5],[-10,5]].forEach(([dx,dy])=>{
+    cx.beginPath(); cx.moveTo(sn(x),sn(y)); cx.lineTo(sn(x+dx*0.82),sn(y+dy*0.82)); cx.stroke();
+  });
+  fC(x-5,y-6,5,'rgba(255,255,255,0.5)');
+}
+
+// ── BEE ──────────────────────────────────────────────────
+function drawBee(x,y,ch,wing){
+  const bx=sn(x), by=sn(y);
+  const bodyCol  = ch==='cande'?PAL.hotpink:PAL.blue;
+  const bodyCol2 = ch==='cande'?PAL.blush:PAL.periwinkle;
+  const accCol   = ch==='cande'?PAL.lavender:PAL.sage;
+
+  // ALAS (translúcidas, aleteo)
+  const wa=wing*18;
+  cx.globalAlpha=0.55;
+  oC(bx-6,by-18+wa,14,PAL.cream);
+  oC(bx+6,by-18+wa,14,PAL.cream);
+  oC(bx-6,by+12-wa,10,PAL.cream);
+  oC(bx+6,by+12-wa,10,PAL.cream);
+  cx.globalAlpha=1;
+
+  // CUERPO (óvalo)
+  oC(bx,by,20,bodyCol);
+  fC(bx-5,by-6,11,bodyCol2);
+
+  // RAYAS de abeja
+  oR(bx-20,by-5,40,8,PAL.cream,0);
+  fR(bx-19,by-3,38,5,PAL.cream);
+  oR(bx-20,by+5,40,8,PAL.cream,0);
+  fR(bx-19,by+7,38,5,PAL.cream);
+
+  // CABEZA
+  oC(bx+18,by-2,13,bodyCol);
+  fC(bx+12,by-7,7,bodyCol2);
+
+  // OJOS
+  oC(bx+24,by-5,4,PAL.black,0); fC(bx+25,by-6,1.5,PAL.white);
+  oC(bx+24,by+3,3,PAL.black,0);
+
+  // SONRISA
+  cx.strokeStyle=PAL.black; cx.lineWidth=2;
+  cx.beginPath(); cx.arc(sn(bx+22),sn(by+6),5,0,Math.PI); cx.stroke();
+
+  // ANTENAS
+  cx.strokeStyle=PAL.black; cx.lineWidth=P;
+  cx.beginPath(); cx.moveTo(sn(bx+17),sn(by-12)); cx.lineTo(sn(bx+24),sn(by-24)); cx.stroke();
+  cx.beginPath(); cx.moveTo(sn(bx+22),sn(by-10)); cx.lineTo(sn(bx+28),sn(by-22)); cx.stroke();
+  oC(bx+24,by-25,4,bodyCol,0); oC(bx+28,by-23,4,bodyCol,0);
+
+  // AGUIJÓN
+  oR(bx-22,by-2,8,5,PAL.tan,P);
+
+  // ACCESORIO
+  if(ch==='cande'){
+    // Lazo sobre la cabeza
+    oR(bx+12,by-20,10,9,PAL.hotpink,P); oR(bx+21,by-20,10,9,PAL.hotpink,P);
+    oC(bx+21,by-16,5,PAL.crimson,P);
+    fR(bx+12,by-20,4,4,PAL.blush); fR(bx+21,by-20,4,4,PAL.blush);
+  } else {
+    // Gorra azul
+    oR(bx+8,by-22,22,13,PAL.periwinkle,P);
+    oR(bx+4,by-11,28,5,PAL.blue,P);
+    fR(bx+10,by-20,14,8,PAL.lavender);
+    oR(bx+14,by-26,6,4,PAL.blue,P);
+  }
+}
+
+// ── HUD ──────────────────────────────────────────────────
+function drawHUD(){
+  cx.fillStyle='rgba(58,31,42,0.5)'; cx.beginPath(); cx.roundRect(8,8,150,30,8); cx.fill();
+  txt(`⭐ ${score}`,88,30,18,PAL.cream);
+  cx.fillStyle='rgba(58,31,42,0.4)'; cx.beginPath(); cx.roundRect(W-130,8,122,30,8); cx.fill();
+  txt(`BEST: ${hi[char]}`,W-69,30,13,PAL.beige);
+}
+
+// ── SELECT SCREEN ────────────────────────────────────────
+function drawSelect(){
+  fR(0,0,W,H,PAL.blush);
+  // Fondo izquierdo/derecho
+  fR(0,0,W/2,H,PAL.pink); fR(W/2,0,W/2,H,PAL.periwinkle);
+  fR(0,H-22,W/2,22,PAL.mauve); fR(W/2,H-22,W/2,22,PAL.sage);
+  fR(W/2-3,0,6,H,PAL.cream);
+
+  // Título
+  cx.fillStyle='rgba(58,31,42,0.7)'; cx.beginPath(); cx.roundRect(W/2-130,8,260,54,14); cx.fill();
+  txtStroke('PARIS 151',W/2,36,28,PAL.cream,PAL.maroon);
+  txt('¡elige tu abeja !',W/2,56,12,PAL.beige);
+
+  // Bees
+  drawBee(W/4,   H/2,'cande', Math.sin(frame*0.12));
+  drawBee(W*3/4, H/2,'tonchi',Math.sin(frame*0.12+1));
+
+  // Labels
+  cx.fillStyle='rgba(106,26,58,0.7)'; cx.beginPath(); cx.roundRect(W/4-52,H-56,104,32,8); cx.fill();
+  txt('CANDE',W/4,H-33,18,PAL.hotpink);
+
+  cx.fillStyle='rgba(58,31,42,0.7)'; cx.beginPath(); cx.roundRect(W*3/4-55,H-56,110,32,8); cx.fill();
+  txt('TONCHI',W*3/4,H-33,18,PAL.periwinkle);
+
+  txt('toca un lado para elegir',W/2,H-8,11,PAL.maroon);
+}
+
+// ── TUTORIAL SCREEN ──────────────────────────────────────
+function drawTutorial(){
+  drawBg();
+  drawBee(BEE_X,H/2,char,Math.sin(frame*0.12));
+
+  const isc = char==='cande';
+  const tc  = isc?PAL.hotpink:PAL.blue;
+  const name= isc?'CANDE':'TONCHI';
+
+  // Panel
+  cx.fillStyle='rgba(58,31,42,0.82)'; cx.beginPath(); cx.roundRect(W/2-165,H/2-90,330,180,18); cx.fill();
+  cx.strokeStyle=tc; cx.lineWidth=3; cx.beginPath(); cx.roundRect(W/2-165,H/2-90,330,180,18); cx.stroke();
+
+  txt(`¡ hola, soy ${name} ! 🐝`,W/2,H/2-62,17,tc);
+  txt('Presiona ESPACIO o toca',W/2,H/2-34,13,PAL.cream);
+  txt('la pantalla para volar 🪄',W/2,H/2-14,13,PAL.cream);
+
+  if(isc){
+    txt('✦ evita las naranjas y Coca-Colas',W/2,H/2+14,12,PAL.beige);
+    txt('✦ recoge fresas para puntuar 🍓',W/2,H/2+32,12,PAL.beige);
+  } else {
+    txt('✦ evita las cacas 💩',W/2,H/2+14,12,PAL.beige);
+    txt('✦ recoge pelotas de fútbol ⚽',W/2,H/2+32,12,PAL.beige);
+  }
+
+  // Botón
+  cx.fillStyle=tc; cx.beginPath(); cx.roundRect(W/2-80,H/2+55,160,34,10); cx.fill();
+  txt('¡ a jugar !',W/2,H/2+78,16,PAL.white);
+}
+
+// ── DEAD SCREEN ──────────────────────────────────────────
+function drawDead(){
+  cx.fillStyle='rgba(58,31,42,0.6)'; cx.fillRect(0,0,W,H);
+  const tc=char==='cande'?PAL.hotpink:PAL.blue;
+  cx.fillStyle=PAL.white; cx.beginPath(); cx.roundRect(W/2-130,H/2-80,260,160,16); cx.fill();
+  cx.fillStyle=tc;       cx.beginPath(); cx.roundRect(W/2-126,H/2-76,252,152,13); cx.fill();
+  cx.fillStyle=PAL.white; cx.beginPath(); cx.roundRect(W/2-120,H/2-70,240,140, 9); cx.fill();
+  txtStroke('GAME OVER',W/2,H/2-36,24,tc,PAL.maroon);
+  txt(`puntuación: ${score}`,W/2,H/2-2,15,PAL.maroon);
+  txt(`récord: ${hi[char]}`,W/2,H/2+22,15,PAL.mauve);
+  cx.fillStyle=PAL.maroon; cx.beginPath(); cx.roundRect(W/2-80,H/2+40,160,32,10); cx.fill();
+  txt('¡ otra vez !',W/2,H/2+62,15,PAL.cream);
+}
+
+// ── PARTICLES ────────────────────────────────────────────
+function drawParts(){
+  parts.forEach(p=>{
+    cx.globalAlpha=p.a; cx.fillStyle=p.col;
+    cx.fillRect(sn(p.x),sn(p.y),p.s,p.s);
+    cx.globalAlpha=1;
+  });
+}
+
+// ── MAIN LOOP ────────────────────────────────────────────
+function draw(){
+  cx.clearRect(0,0,W,H);
+  if(state==='select'){ drawSelect(); return; }
+  drawBg();
+  obs.forEach(drawObs);
+  cols.forEach(drawCol);
+  drawParts();
+  if(state==='playing') drawBee(BEE_X,bee.y,char,bee.wing);
+  if(state==='playing') drawHUD();
+  if(state==='tutorial') drawTutorial();
+  if(state==='dead'){ drawBee(BEE_X,bee.y,char,bee.wing); drawDead(); }
+}
+
+function loop(){ update(); draw(); requestAnimationFrame(loop); }
+loop();
+</script>
+</body>
+</html>
